@@ -9,7 +9,7 @@
 
 __Title__ = "Spreadsheet_Dependency_Inspector"
 __Author__ = "2cv001"
-__Date__ = "2026/11/27 18:34"  # YYYY/MM/DD
+__Date__ = "2026/11/29 23:07"  # YYYY/MM/DD
 __Version__ = __Date__
 __Comment__ = "The macro displays, for a selection of spreadsheet cells, all dependencies between spreadsheet cells and even between a cell and object properties."
 __Wiki__ = "https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector"
@@ -737,11 +737,20 @@ def selectedPropertyInPropertyView(obj=None, index=None):
         candidates = [internal for label, internal in subLabels.items()
                       if level == 0 and shown in (label, translated(label))]
         candidates += [shown, shown.replace(" ", "")]
-        found = next((c for c in candidates if pathExists(path + "." + c)), None)
+        # constraint without name : shown as 'Constraint2', path 'Constraints[1]'
+        # (after the name : a constraint really named 'Constraint2' comes first)
+        numbered = re.fullmatch(r"\D*(\d+)", shown)
+        if level == 0 and typeId.endswith("PropertyConstraintList") and numbered:
+            candidates.append("[" + str(int(numbered.group(1)) - 1) + "]")
+
+        def subPath(c):  # '[1]' follows the name directly, other sub-items after a '.'
+            return path + c if c.startswith("[") else path + "." + c
+
+        found = next((c for c in candidates if pathExists(subPath(c))), None)
         if found is None:
             print("Property path not found :", obj.Name + "." + path + " > " + shown)
             return None
-        path += "." + found
+        path = subPath(found)
 
     if not pathExists(path):
         return None
