@@ -1,4 +1,4 @@
-Traduction en Français plus bas
+[Traduction en Français plus bas](#francais)
 
 Have a look to the wiki https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector
 
@@ -21,6 +21,7 @@ The language used is the one you selected in your FreeCAD preferences.
 **Examples of use:**
 - **What depends on this cell?** Select the cell (e.g. `Width`) and run the macro: the *Used by* branch shows all the cells, properties and constraints that depend on it, directly or in cascade. Useful before changing or deleting a cell.
 - **Is this cell still used?** Select it and run the macro: if it has no *Used by* branch, nothing uses it.
+- **Find the unused cells**: select the spreadsheet (or a range of cells) and run the macro, then check *Unused cells*: it unchecks *Uses*, *Used by*, *Empty* and *Selection*, and only the non-empty cells that nothing uses remain (also uncheck *Errors* to hide the cells in error). Useful to clean up a spreadsheet.
 - **What drives this line of my sketch?** Open the sketch, select the line (or a circle, a point) and run the macro: all its constraints are selected in green in the sketch, and the tree shows which cells their values depend on.
 - **Where is the constraint linked to this cell?** In the tree, double-click the constraint: the sketch opens, the constraint is selected in it and, with *Zoom on constraint*, the view frames it.
 - **Why does my project no longer recompute?** Select the document, run the macro and keep only *Errors* checked: you see where the error starts and the value that causes it (see *Using the macro to understand the errors of the project*).
@@ -95,6 +96,7 @@ When a recompute fails (object marked with an exclamation mark, a Pad that no lo
 - Thanks to flachyjoe for the insightful comments on the ergonomics.
 
 
+<a id="francais"></a>
 **Français**
 
 Voir le wiki : https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector
@@ -117,6 +119,7 @@ La langue est celle que vous avez choisie dans les préférences de FreeCAD.
 **Exemples d'utilisation :**
 - **Qu'est-ce qui dépend de cette cellule ?** Sélectionnez la cellule (ex : `Largeur`) et lancez la macro : la branche *Est utilisé par* montre toutes les cellules, propriétés et contraintes qui en dépendent, directement ou en cascade. Utile avant de modifier ou de supprimer une cellule.
 - **Cette cellule sert-elle encore ?** Sélectionnez-la et lancez la macro : si elle n'a pas de branche *Est utilisé par*, rien ne l'utilise.
+- **Rechercher les cellules non utilisées** : sélectionnez le tableur (ou une plage de cellules) et lancez la macro, puis cochez *Cellules non utilisées* : elle décoche *Utilise*, *Est utilisé par*, *Vide* et *Sélection*, et il ne reste que les cellules non vides que rien n'utilise (décochez aussi *Erreurs* pour masquer les cellules en erreur). Utile pour faire le ménage dans un tableur.
 - **Qu'est-ce qui pilote cette ligne de mon esquisse ?** Ouvrez l'esquisse, sélectionnez la ligne (ou un cercle, un point) et lancez la macro : toutes ses contraintes sont sélectionnées en vert dans l'esquisse, et l'arbre montre de quelles cellules dépendent leurs valeurs.
 - **Où est la contrainte liée à cette cellule ?** Dans l'arbre, double-cliquez sur la contrainte : l'esquisse s'ouvre, la contrainte y est sélectionnée et, avec *Zoom sur contrainte*, la vue la cadre.
 - **Pourquoi mon projet ne se recalcule plus ?** Sélectionnez le document, lancez la macro et ne laissez cochée que *Erreurs* : vous voyez d'où part l'erreur et la valeur qui la provoque (voir *Utiliser la macro pour comprendre les erreurs du projet*).
