@@ -6,3 +6,6 @@ exemples/*.py
 
 # Cache Python
 __pycache__/
+
+# Fichiers 3MF (impression 3D) : pas dans le dépôt, sauf exception
+*.3mf
