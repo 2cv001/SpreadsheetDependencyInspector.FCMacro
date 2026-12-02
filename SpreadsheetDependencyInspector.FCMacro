@@ -9,7 +9,7 @@
 
 __Title__ = "Spreadsheet_Dependency_Inspector"
 __Author__ = "2cv001"
-__Date__ = "2026/12/02 10:00"  # YYYY/MM/DD
+__Date__ = "2026/12/02 14:53"  # YYYY/MM/DD
 __Version__ = __Date__
 __Comment__ = "The macro displays, for a selection of spreadsheet cells, all dependencies between spreadsheet cells and even between a cell and object properties."
 __Wiki__ = "https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector"
@@ -1252,6 +1252,15 @@ def normalize_refs(ref, current_sheet_name, label_to_name, alias_map):
     return cells
 
 
+def used_area(sheet):
+    # (dernière ligne, dernière colonne) occupées par les cellules non vides du tableur,
+    # (0, 0) s'il est vide
+    try:
+        return addr_to_row_col(sheet.getNonEmptyRange()[1])  # ex ('A1', 'C10')
+    except Exception:  # volontaire : tableur vide
+        return 0, 0
+
+
 def guess_sheet_from_ref(ref, alias_map, label_to_name):
     # Cas <<Label>>.xxx
     if ref.startswith("<<"):
@@ -2157,6 +2166,20 @@ class RefDialog2(QtGui.QDialog):
                 addrs.append(item)
             elif len(item) == 2:
                 addrs.append(cell_to_addr(item[0], item[1]))
+
+        # Cellules vides (absentes du graphe) : seulement dans la zone occupée du
+        # tableur, pour qu'une colonne ou une ligne entière s'arrête à la dernière
+        # cellule remplie au lieu d'aller jusqu'au bout de la feuille
+        max_row, max_col = used_area(self.sheet)
+
+        def in_used_area(addr):
+            node = self.graph.get(f"{self.sheet.Name}.{addr}")
+            if node is not None and not node.get("added_empty"):
+                return True
+            row, col = addr_to_row_col(addr)
+            return row <= max_row and col <= max_col
+
+        addrs = [a for a in addrs if in_used_area(a)]
 
         return [
             f"{self.sheet.Name}.{a}"
