@@ -9,7 +9,7 @@
 
 __Title__ = "Spreadsheet_Dependency_Inspector"
 __Author__ = "2cv001"
-__Date__ = "2026/11/29 23:07"  # YYYY/MM/DD
+__Date__ = "2026/12/02 10:00"  # YYYY/MM/DD
 __Version__ = __Date__
 __Comment__ = "The macro displays, for a selection of spreadsheet cells, all dependencies between spreadsheet cells and even between a cell and object properties."
 __Wiki__ = "https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector"
@@ -101,6 +101,19 @@ TRANSLATIONS = {
         "hint_empty": "Cochée : les points de départ sélectionnés sans aucun lien (ex : une "
                       "cellule que rien n'utilise et qui n'utilise rien, une cellule vide, une "
                       "contrainte sans expression) sont aussi affichés.",
+        "filter_unused": "Cellules non utilisées",
+        "hint_unused": "Cochée : les cellules (non vides) que rien n'utilise sont aussi "
+                       "affichées. La cocher décoche Utilise, Est utilisé par, Vide et "
+                       "Sélection, qu'on peut recocher : elle s'ajoute aux autres cases.",
+        "filter_selection": "Sélection",
+        "hint_selection": "Cochée : les points de départ (cellules, propriétés ou contraintes "
+                          "sélectionnées) sont affichés comme d'habitude.\n"
+                          "Décochée : un point de départ n'est affiché que s'il correspond "
+                          "lui-même à une case cochée : il utilise quelque chose (Utilise), "
+                          "il est utilisé (Est utilisé par), il n'a aucun lien (Vide), c'est "
+                          "une cellule que rien n'utilise (Cellules non utilisées), et que son "
+                          "type (Cellules, Contraintes, Autres) est coché ; ou il est en "
+                          "erreur (Erreurs).",
         "show_names": "Noms",
         "show_labels_alias": "Label/alias",
         "show_constraint_types": "Type",
@@ -216,6 +229,18 @@ TRANSLATIONS = {
         "hint_empty": "Checked: the selected starting points without any link (e.g. a cell "
                       "that uses nothing and that nothing uses, an empty cell, a constraint "
                       "without expression) are also shown.",
+        "filter_unused": "Unused cells",
+        "hint_unused": "Checked: the (non-empty) cells that nothing uses are also shown. "
+                       "Checking it unchecks Uses, Used by, Empty and Selection, which can "
+                       "be checked again: it adds to the other boxes.",
+        "filter_selection": "Selection",
+        "hint_selection": "Checked: the starting points (selected cells, properties or "
+                          "constraints) are shown as usual.\n"
+                          "Unchecked: a starting point is shown only if it matches a checked "
+                          "box itself: it uses something (Uses), it is used (Used by), it has "
+                          "no link (Empty), it is a cell that nothing uses (Unused cells), and "
+                          "its type (Cells, Constraints, Others) is checked; or it is in "
+                          "error (Errors).",
         "show_names": "Names",
         "show_labels_alias": "Label/alias",
         "show_constraint_types": "Type",
@@ -1298,16 +1323,23 @@ def objects_in_scope(names):
     return [o for o in doc.Objects if o.Name in found]
 
 
-def object_root_refs(graph, objects):
+def is_unused_cell(node):
+    # cellule non vide que rien n'utilise
+    return node.get("kind") == "cell" and not node.get("added_empty") and not node["children"]
+
+
+def object_root_refs(graph, objects, include_unused=False):
     """
     Racines de l'arbre quand on part d'objets : leurs propriétés (et cellules pour un
     tableur) qui ont une expression, sont utilisées ou sont en erreur.
     Retourne [(objet, [refs triées])], sans les objets qui n'en ont aucune.
-    Une cellule sans lien (valeur simple) n'est pas retenue.
+    Une cellule sans lien (valeur simple) n'est retenue qu'avec include_unused
+    (case Cellules non utilisées).
     """
     by_object = {}
     for ref, node in graph.items():
-        if node["parents"] or node["children"] or node["errors"]:
+        if (node["parents"] or node["children"] or node["errors"]
+                or (include_unused and is_unused_cell(node))):
             by_object.setdefault(ref.partition(".")[0], []).append(ref)
     return [(o, sorted(by_object[o.Name])) for o in objects if o.Name in by_object]
 
@@ -1416,6 +1448,18 @@ class RefDialog2(QtGui.QDialog):
         modes_box.addWidget(self.filter_constraints, 1, 1)
         modes_box.addWidget(self.filter_others, 2, 1)
 
+        self.filter_unused = QtGui.QCheckBox(tr("filter_unused"))
+        self.filter_unused.setChecked(False)
+        self.filter_unused.setStyleSheet("QCheckBox { padding: 0px; margin: 0px; }")
+        self.filter_unused.setToolTip(tr("hint_unused"))
+        modes_box.addWidget(self.filter_unused, 3, 1)
+
+        self.filter_selection = QtGui.QCheckBox(tr("filter_selection"))
+        self.filter_selection.setChecked(True)
+        self.filter_selection.setStyleSheet("QCheckBox { padding: 0px; margin: 0px; }")
+        self.filter_selection.setToolTip(tr("hint_selection"))
+        modes_box.addWidget(self.filter_selection, 4, 0)
+
         self.filter_errors = QtGui.QCheckBox(tr("filter_errors"))
         self.filter_errors.setChecked(True)
         self.filter_errors.setStyleSheet("QCheckBox { padding: 0px; margin: 0px; }")
@@ -1433,6 +1477,8 @@ class RefDialog2(QtGui.QDialog):
         self.filter_others.toggled.connect(self.on_change_coche)
         self.filter_errors.toggled.connect(self.on_change_coche)
         self.filter_empty.toggled.connect(self.on_change_coche)
+        self.filter_unused.toggled.connect(self.on_unused_toggled)
+        self.filter_selection.toggled.connect(self.on_change_coche)
 
         top_line.addWidget(group_lines)
         top_line.addSpacing(5)
@@ -1723,6 +1769,11 @@ class RefDialog2(QtGui.QDialog):
         self.filter_others.setChecked(ui.getboolean("filter_others", True))
         self.filter_errors.setChecked(ui.getboolean("filter_errors", True))
         self.filter_empty.setChecked(ui.getboolean("filter_empty", False))
+        # sans le signal : garder les cases Utilise, Vide… telles qu'enregistrées
+        self.filter_unused.blockSignals(True)
+        self.filter_unused.setChecked(ui.getboolean("filter_unused", False))
+        self.filter_unused.blockSignals(False)
+        self.filter_selection.setChecked(ui.getboolean("filter_selection", True))
 
         # --- Cases à cocher existantes ---
         self.show_formula.setChecked(ui.getboolean("show_formula", False))
@@ -1808,6 +1859,8 @@ class RefDialog2(QtGui.QDialog):
         config["UI"]["filter_others"] = str(self.filter_others.isChecked())
         config["UI"]["filter_errors"] = str(self.filter_errors.isChecked())
         config["UI"]["filter_empty"] = str(self.filter_empty.isChecked())
+        config["UI"]["filter_unused"] = str(self.filter_unused.isChecked())
+        config["UI"]["filter_selection"] = str(self.filter_selection.isChecked())
 
         # --- Cases à cocher existantes ---
         config["UI"]["show_formula"] = str(self.show_formula.isChecked())
@@ -2014,7 +2067,8 @@ class RefDialog2(QtGui.QDialog):
         self.graph = build_graph()
         self.setWindowTitle(f"{tr('title')} – {self.title_target()}")
         self.tree.clear()
-        groups = object_root_refs(self.graph, objects_in_scope(self.root_objects))
+        groups = object_root_refs(self.graph, objects_in_scope(self.root_objects),
+                                  self.filter_unused.isChecked())
         if len(groups) == 1:
             return [(None, groups[0][1])]
         roots = []
@@ -2121,7 +2175,10 @@ class RefDialog2(QtGui.QDialog):
 
     def matches_filters(self, node):
         # La ligne correspond aux cases cochées : sa catégorie (Cellules, Contraintes,
-        # Autres), ou Erreurs si elle est en erreur (Erreurs ne masque jamais rien)
+        # Autres), Erreurs si elle est en erreur (Erreurs ne masque jamais rien), ou
+        # Cellules non utilisées si c'est une cellule que rien n'utilise
+        if self.filter_unused.isChecked() and is_unused_cell(node):
+            return True
         cat = self.get_node_category(node)
         if cat == "cell" and self.filter_cells.isChecked():
             return True
@@ -2130,6 +2187,44 @@ class RefDialog2(QtGui.QDialog):
         if cat == "other" and self.filter_others.isChecked():
             return True
         return bool(self.filter_errors.isChecked() and node.get("error_origins"))
+
+    def root_visible_as_usual(self, root, reachable, linked_errors):
+        # Case Sélection cochée
+        # a) la racine correspond directement à un filtre ; sans aucun lien : aussi si
+        #    la case Vide est cochée
+        if (self.matches_filters(self.graph[root])
+                or (self.filter_empty.isChecked() and not has_links(self.graph[root]))):
+            return True
+
+        # b) une de ses branches Uses ou Used by mène à une ligne affichée
+        if self.cb_out.isChecked():
+            for p in self.graph[root]["parents"]:
+                if p in reachable and self.should_display(p, root, reachable, "parents"):
+                    return True
+        if self.cb_in.isChecked():
+            for c in self.graph[root]["children"]:
+                if c in reachable and self.should_display(c, root, reachable, "children"):
+                    return True
+
+        # c) Erreurs cochée : elle est la cause d'une ligne en erreur qui l'utilise
+        return bool(linked_errors)
+
+    def root_matches_criteria(self, root, linked_errors):
+        # Case Sélection décochée : la racine correspond elle-même à une case cochée.
+        # Erreurs ne masque jamais rien ; les autres critères demandent aussi que son
+        # type (Cellules, Contraintes, Autres) soit coché
+        node = self.graph[root]
+        if self.filter_errors.isChecked() and (node.get("error_origins") or linked_errors):
+            return True
+        cat = self.get_node_category(node)
+        type_checked = {"cell": self.filter_cells, "constraint": self.filter_constraints,
+                        "other": self.filter_others}[cat].isChecked()
+        if not type_checked:
+            return False
+        return bool((self.cb_out.isChecked() and node["parents"])
+                    or (self.cb_in.isChecked() and node["children"])
+                    or (self.filter_empty.isChecked() and not has_links(node))
+                    or (self.filter_unused.isChecked() and is_unused_cell(node)))
 
     def get_node_category(self, node):
         """
@@ -2354,34 +2449,19 @@ class RefDialog2(QtGui.QDialog):
             # ------------------------------------------------------------
             # 2) Filtrage de la racine (APRÈS exploration)
             # ------------------------------------------------------------
-            root_visible = False
-
-            # 2a) Si la racine correspond directement à un filtre → visible ;
-            #     sans aucun lien : aussi si la case Vide est cochée
-            root_visible = (self.matches_filters(self.graph[root])
-                            or (self.filter_empty.isChecked() and not has_links(self.graph[root])))
-
-            # 2b) Sinon : tester les branches Uses et Used by
-            if not root_visible and self.cb_out.isChecked():
-                for p in self.graph[root]["parents"]:
-                    if p in reachable and self.should_display(p, root, reachable, "parents"):
-                        root_visible = True
-                        break
-
-            if not root_visible and self.cb_in.isChecked():
-                for c in self.graph[root]["children"]:
-                    if c in reachable and self.should_display(c, root, reachable, "children"):
-                        root_visible = True
-                        break
-
-            # 2c) Erreurs cochée : la racine est la cause (ou à vérifier) d'une ligne
-            #     en erreur qui l'utilise (voir build_graph 6)
+            # Erreurs cochée : la racine est la cause (ou à vérifier) d'une ligne
+            # en erreur qui l'utilise (voir build_graph 6)
             linked_errors = []
             if self.filter_errors.isChecked():
                 linked_errors = [c for c in sorted(self.graph[root]["children"])
                                  if c in self.graph and error_link(self.graph, c, root)]
-            if linked_errors:
-                root_visible = True
+
+            if self.filter_selection.isChecked():
+                root_visible = self.root_visible_as_usual(root, reachable, linked_errors)
+            else:
+                # Sélection décochée : la racine n'est affichée que si elle correspond
+                # elle-même à une case cochée
+                root_visible = self.root_matches_criteria(root, linked_errors)
 
             if not root_visible:
                 return
@@ -2716,6 +2796,17 @@ class RefDialog2(QtGui.QDialog):
         windows = ofThisDoc or views3d
         if windows:
             mdiArea.setActiveSubWindow(windows[0])
+
+    def on_unused_toggled(self, checked):
+        # Cellules non utilisées cochée : décocher Utilise, Est utilisé par, Vide et
+        # Sélection pour ne voir qu'elles (on peut les recocher ensuite) ; un seul
+        # recalcul de l'arbre
+        if checked:
+            for box in (self.cb_out, self.cb_in, self.filter_empty, self.filter_selection):
+                box.blockSignals(True)
+                box.setChecked(False)
+                box.blockSignals(False)
+        self.on_change_coche(checked)
 
     def on_change_coche(self, checked):
         self.recompute()
@@ -3361,7 +3452,8 @@ if sheet is None and root_properties is None and root_objects is None:
 
 if root_objects is not None:
     dlg = RefDialog2(sheet, root_objects=root_objects)
-    if object_root_refs(dlg.graph, objects_in_scope(root_objects)):
+    if object_root_refs(dlg.graph, objects_in_scope(root_objects),
+                        dlg.filter_unused.isChecked()):
         QtGui.QApplication.instance().setProperty("qt_delay_before_tooltip", 200)
         dlg.show()
     else:
