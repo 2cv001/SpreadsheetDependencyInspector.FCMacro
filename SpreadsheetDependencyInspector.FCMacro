@@ -197,6 +197,8 @@ TRANSLATIONS = {
         "btn_cancel": "Annuler",
         "btn_accept_anyway": "Accepter quand même",
         "object_invalid_expression_msg": "L’expression est invalide. Vérifiez la syntaxe.",
+        # nom de l'action dans Édition > Annuler
+        "edit_transaction": "Modifier depuis l'inspecteur",
 
 
 
@@ -320,6 +322,7 @@ TRANSLATIONS = {
         "btn_cancel": "Cancel",
         "btn_accept_anyway": "Accept anyway",
         "object_invalid_expression_msg": "The expression is invalid. Check the syntax.",
+        "edit_transaction": "Edit from the inspector",
 
 
     }
@@ -1658,6 +1661,19 @@ class RefDialog2(QtGui.QDialog):
         self.tree.setEditTriggers(QtGui.QAbstractItemView.EditKeyPressed |
                                   QtGui.QAbstractItemView.SelectedClicked)
 
+        # --- Annuler / Rétablir depuis cette fenêtre ---
+        # Les raccourcis Ctrl+Z / Ctrl+Y de FreeCAD n'agissent que dans sa fenêtre
+        # principale : cette fenêtre a les siens, qui lancent les mêmes commandes
+        # puis rafraîchissent l'arbre. Pendant l'édition d'une case, Ctrl+Z reste
+        # l'annulation de la frappe dans la case.
+        self._undo_shortcuts = []
+        for keys, command in ((QtGui.QKeySequence.Undo, "Std_Undo"),
+                              (QtGui.QKeySequence.Redo, "Std_Redo")):
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(keys), self)
+            shortcut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda command=command: self.run_undo_command(command))
+            self._undo_shortcuts.append(shortcut)
+
         # ============================================================
         #  Charger les réglages
         # ============================================================
@@ -1666,6 +1682,17 @@ class RefDialog2(QtGui.QDialog):
         # Premier affichage : tout déplié, pour voir toutes les lignes
         self.recompute()
         self.expand_all()
+
+    def run_undo_command(self, command):
+        # Ctrl+Z / Ctrl+Y dans cette fenêtre : Annuler / Rétablir de FreeCAD
+        if self.tree.state() == QtGui.QAbstractItemView.EditingState:
+            return  # une case est en cours d'édition
+        doc = App.ActiveDocument
+        if doc is None:
+            return
+        Gui.runCommand(command)
+        doc.recompute()
+        self.recompute()  # l'arbre montre les valeurs remises en place
 
     def wait_for_recompute(self):
         from PySide import QtCore
@@ -2847,10 +2874,19 @@ class RefDialog2(QtGui.QDialog):
         self._old_value = item.text(column)
         self._old_column = column
 
-    def handle_property_formula(self, node, item, column, new_value, old_value):
-        warning_shown = False
-        keep_invalid = False
+    # ------------------------------------------------------------
+    # Les trois traitements ci-dessous modifient le document dans la
+    # transaction ouverte par on_item_changed. Ils renvoient True si la
+    # modification est gardée, False sinon : on_item_changed défait alors
+    # tout avec abortTransaction() (pas de remise en état à la main).
+    # ------------------------------------------------------------
+    def restore_tree_text(self, item, column, old_value):
+        # Remet l'ancienne valeur dans l'arbre de la fenêtre
+        self._editing = True
+        item.setText(column, old_value)
+        self._editing = False
 
+    def handle_property_formula(self, node, item, column, new_value, old_value):
         raw_name = item.text(0)
         obj_name = raw_name.split(".")[0]
         obj = App.ActiveDocument.getObject(obj_name)
@@ -2863,91 +2899,60 @@ class RefDialog2(QtGui.QDialog):
                 obj.setExpression(prop, expr)
             except Exception as e:
                 print("Erreur d’expression :", e)
-
                 QtGui.QMessageBox.warning(
                     None,
                     tr("object_invalid_title"),
                     tr("object_invalid_expression_msg")
                 )
-
-                # --- Rollback dans l'arbre (comme avant) ---
-                self._editing = True
-                item.setText(column, old_value)
-                self._editing = False
-                return
+                self.restore_tree_text(item, column, old_value)
+                return False
 
             # --- 2) Test géométrie ---
             try:
                 App.ActiveDocument.recompute()
             except Exception as e:
                 print("Erreur géométrique :", e)
-
                 keep_invalid = ask_keep_invalid_change(
                     tr("object_invalid_title"),
                     tr("object_invalid_msg"),
                     allow_keep=False
                 )
-
                 if not keep_invalid:
-                    # --- Rollback expression ---
-                    old_expr = old_value.lstrip("=")
-                    obj.setExpression(prop, old_expr)
-                    App.ActiveDocument.recompute()
-
-                    # --- Rollback arbre ---
-                    self._editing = True
-                    item.setText(column, old_value)
-                    self._editing = False
-                    return
-
+                    self.restore_tree_text(item, column, old_value)
+                    return False
                 # Sinon : accepter quand même
                 self.recompute()
-                return
+                return True
 
             # --- 3) Test état Invalid ---
             if hasattr(obj, "State") and "Invalid" in obj.State:
-                warning_shown = True
                 keep_invalid = ask_keep_invalid_change(
                     tr("object_invalid_title"),
                     tr("object_invalid_msg"),
                     allow_keep=False
                 )
-
                 if not keep_invalid:
-                    raise ValueError("Object became invalid")
-
+                    self.restore_tree_text(item, column, old_value)
+                    return False
                 self.recompute()
-                return
+                return True
 
             # --- OK ---
             self.recompute()
-            keep_invalid = True
+            return True
 
         except Exception as e:
             print("Formula PROPERTY ERROR:", e)
-
-            if not warning_shown:
-                keep_invalid = ask_keep_invalid_change(
-                    tr("object_invalid_title"),
-                    tr("object_invalid_msg"),
-                    allow_keep=False
-                )
-                if keep_invalid:
-                    self.recompute()
-                    return
-
-            if not keep_invalid:
-                old_expr = old_value.lstrip("=")
-                try:
-                    obj.setExpression(prop, old_expr)
-                    App.ActiveDocument.recompute()
-                except Exception as e2:
-                    print("ERROR restoring old expression:", e2)
-
-                # --- Rollback arbre ---
-                self._editing = True
-                item.setText(column, old_value)
-                self._editing = False
+            keep_invalid = ask_keep_invalid_change(
+                tr("object_invalid_title"),
+                tr("object_invalid_msg"),
+                allow_keep=False
+            )
+            if keep_invalid:
+                self.recompute()
+                return True
+            self.restore_tree_text(item, column, old_value)
+            return False
 
     def handle_object_label(self, node, new_value, old_value, item):
         try:
@@ -2964,14 +2969,13 @@ class RefDialog2(QtGui.QDialog):
 
             App.ActiveDocument.recompute()
             self.recompute()
+            return True
 
         except Exception as e:
             print("Label OBJECT ERROR:", e)
-
-            # --- Rollback dans l'arbre (comme avant) ---
-            self._editing = True
-            item.setText(1, old_value)  # colonne 1 = label
-            self._editing = False
+            node["label"] = old_value
+            self.restore_tree_text(item, 1, old_value)  # colonne 1 = label
+            return False
 
     def handle_cell_change(self, node, item, column, new_value, old_value):
         ref = node["ref"]
@@ -2979,7 +2983,7 @@ class RefDialog2(QtGui.QDialog):
         sheet = App.ActiveDocument.getObject(sheet_name)
         if not sheet:
             print("ERREUR: sheet not found :", sheet_name)
-            return
+            return False
 
         # ============================================================
         # === ALIAS ==================================================
@@ -2989,27 +2993,12 @@ class RefDialog2(QtGui.QDialog):
                 sheet.setAlias(local, new_value)
                 App.ActiveDocument.recompute()
                 self.recompute()
+                return True
 
             except Exception as e:
                 print("Alias ERROR:", e)
-
-                # --- Rollback FreeCAD ---
-                try:
-                    if isinstance(old_value, str) and old_value.startswith("="):
-                        sheet.setExpression(local, old_value.lstrip("="))
-                    else:
-                        sheet.set(local, old_value)
-
-                    sheet.recompute()
-                    App.ActiveDocument.recompute()
-
-                finally:
-                    # --- Rollback arbre ---
-                    self._editing = True
-                    item.setText(column, old_value)
-                    self._editing = False
-
-            return
+                self.restore_tree_text(item, column, old_value)
+                return False
 
         # ============================================================
         # === FORMULE ================================================
@@ -3050,7 +3039,7 @@ class RefDialog2(QtGui.QDialog):
                         raise ValueError("Spreadsheet or dependent objects became invalid")
 
                     self.recompute()
-                    return
+                    return True
 
                 # --- 6) Vérifier ERR ---
                 val = sheet.get(local)
@@ -3059,24 +3048,14 @@ class RefDialog2(QtGui.QDialog):
 
                 # --- 7) OK ---
                 self.recompute()
+                return True
 
             except Exception as e:
                 print("Formula CELL ERROR:", e)
+                self.restore_tree_text(item, column, old_value)
+                return False
 
-                # --- Rollback FreeCAD ---
-                try:
-                    sheet.set(local, old_value)
-                    sheet.recompute()
-                    App.ActiveDocument.recompute()
-                except Exception as e2:
-                    print("ERROR restoring old cell formula:", e2)
-
-                # --- Rollback arbre ---
-                self._editing = True
-                item.setText(column, old_value)
-                self._editing = False
-
-            return
+        return False
 
     def on_item_changed(self, item, column):
 
@@ -3102,21 +3081,33 @@ class RefDialog2(QtGui.QDialog):
                 return
 
             kind = node.get("kind")
-
-            # 1) Formule sur propriété
             if kind == "property" and column == 3:
-                return self.handle_property_formula(node, item, column, new_value, old_value)
+                handler = lambda: self.handle_property_formula(  # 1) Formule sur propriété
+                    node, item, column, new_value, old_value)
+            elif kind == "property" and column == 1:
+                handler = lambda: self.handle_object_label(  # 2) Label d’objet FreeCAD
+                    node, new_value, old_value, item)
+            elif kind == "cell":
+                handler = lambda: self.handle_cell_change(  # 3) Cellule Spreadsheet
+                    node, item, column, new_value, old_value)
+            else:
+                return  # 4) Tout le reste : rien à faire
 
-            # 2) Label d’objet FreeCAD
-            if kind == "property" and column == 1:
-                return self.handle_object_label(node, new_value, old_value, item)
-
-            # 3) Cellule Spreadsheet
-            if kind == "cell":
-                return self.handle_cell_change(node, item, column, new_value, old_value)
-
-            # 4) Tout le reste : rien à faire
-            return
+            # Une seule transaction : un seul Ctrl+Z annule l'action ; si la
+            # modification n'est pas gardée (erreur, refus), ou en cas d'erreur
+            # imprévue, abortTransaction() défait tout : le document n'est
+            # jamais laissé à moitié modifié.
+            doc = App.ActiveDocument
+            doc.openTransaction(tr("edit_transaction"))
+            kept = False
+            try:
+                kept = handler()
+            finally:
+                if kept:
+                    doc.commitTransaction()
+                else:
+                    doc.abortTransaction()
+                    doc.recompute()
 
         finally:
             # IMPORTANT : ce finally est correct et doit rester.
