@@ -9,7 +9,7 @@
 
 __Title__ = "Spreadsheet_Dependency_Inspector"
 __Author__ = "2cv001"
-__Date__ = "2026/12/02 14:53"  # YYYY/MM/DD
+__Date__ = "2026/12/04 18:36"  # YYYY/MM/DD
 __Version__ = __Date__
 __Comment__ = "The macro displays, for a selection of spreadsheet cells, all dependencies between spreadsheet cells and even between a cell and object properties."
 __Wiki__ = "https://wiki.freecad.org/Macro_Spreadsheet_Dependency_Inspector"
@@ -3236,6 +3236,32 @@ def current_selected_constraints(select=False):
     return tuple(refs)
 
 
+def global_placement(obj):
+    """Placement de obj dans le repère du document (groupes, Part et Body
+    compris). Passe par getGlobalPlacementOf quand il existe :
+    getGlobalPlacement est obsolète depuis FreeCAD 26.3."""
+    get_of = getattr(App.GeoFeature, "getGlobalPlacementOf", None)
+    if get_of is None:
+        return obj.getGlobalPlacement()
+    path = [obj]
+    while True:
+        parent = None
+        for getter in ("getParentGroup", "getParentGeoFeatureGroup"):
+            try:
+                parent = getattr(path[0], getter)()
+            except Exception:
+                parent = None
+            if parent is not None:
+                break
+        if parent is None or parent in path:
+            break
+        path.insert(0, parent)
+    try:
+        return get_of(obj, path[0], "".join(o.Name + "." for o in path[1:]))
+    except Exception:
+        return obj.getGlobalPlacement()
+
+
 def constraint_bound_box(sketch, index):
     # Boîte englobante, dans le repère global, des éléments que relie la contrainte :
     # le point (extrémité, centre) quand la contrainte porte sur un point, sinon toute la
@@ -3275,7 +3301,7 @@ def constraint_bound_box(sketch, index):
         ys = [p.y for p in local_points]
         local_points += [App.Vector(min(xs) - label, min(ys) - label, 0),
                          App.Vector(max(xs) + label, max(ys) + label, 0)]
-    placement = sketch.getGlobalPlacement() if hasattr(sketch, "getGlobalPlacement") else sketch.Placement
+    placement = global_placement(sketch) if hasattr(sketch, "getGlobalPlacement") else sketch.Placement
     box = App.BoundBox()
     for p in local_points:
         box.add(placement.multVec(p))
